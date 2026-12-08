@@ -25,6 +25,13 @@ In paths, `{ns}` is a namespace (`folio-dev`, `folio-test`, `folio-stage`, `foli
 | The git generator | Not one of our scripts. It's the part of an ApplicationSet that reads files from git (for example every `module.yaml`) and makes one Application per file. |
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart LR
   lock["releases/{id}/release.lock.yaml"]:::gen
   subgraph ours ["Our scripts: the resolver and the generators"]
@@ -54,6 +61,13 @@ flowchart LR
 Today every module's Application is generated, applied with `kubectl` and synced by hand, in batches picked to fit the namespace's memory quota. In the new model a merge to `main` is the deploy step, and Argo CD's RollingSync does the batching.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart LR
   subgraph today ["Today"]
     direction TB
@@ -83,6 +97,13 @@ flowchart LR
 One root Application, `folio-root`, is applied once per namespace. It syncs everything under `{ns}/argocd/`: three ApplicationSets and a handful of plain Applications. Each ApplicationSet reads one kind of file from git and generates one Application per file.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart TB
   root["folio-root Application<br/>applied once with kubectl, then manages itself<br/>syncs {ns}/argocd/ · synced by hand · never prunes"]
 
@@ -133,6 +154,13 @@ What to notice:
 Each `module.yaml` becomes one Application with up to three sources: the module's chart from the folio-helm-v2 fork, the values files from this repo, and sometimes extra manifests.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart LR
   my["{ns}/modules/mod-orders/module.yaml<br/>name, moduleVersion, chartVersion,<br/>type, tier, folioApp, folioRelease,<br/>valueFiles, extraManifestsPath"]:::gen
   tpl(["folio-applications<br/>template"])
@@ -154,6 +182,13 @@ The `tier` label decides when RollingSync syncs the Application (section 5). The
 Every version a namespace runs comes from files in git. A FOLIO release is defined in a branch of our folio-platform-lsp fork: upstream's `platform-descriptor.json` with our changes. `resolve_release.py` reads it and the app descriptors and pins every module, chart and image in a lock file; the two generators, `create_module_values.py` and `create_applications.py`, turn the lock into the files the ApplicationSets read.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart LR
   subgraph upstream ["Read at pinned commits"]
     direction TB
@@ -219,6 +254,13 @@ What to notice:
 `module.yaml` lists the values files for its module, and Helm applies them in that order; later files win. Common settings come first, then the module's own file for the same kind of setting, so a module file holds only what differs.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart TB
   v1["modules/mod-orders/overrides.yaml · image tag"]:::gen
   v2["common/resources.yaml"]
@@ -240,6 +282,13 @@ flowchart TB
 Maps and lists behave differently when two files set the same key:
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart LR
   subgraph maps ["Maps merge"]
     direction TB
@@ -276,6 +325,13 @@ The rules that follow from this (CI will check them; to be built):
 A pull request is the only way to change a deployment. CI renders what would change (to be built); after the merge, the ApplicationSet controller notices within a few minutes and updates the Applications. What happens next depends on which set the Application belongs to.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 sequenceDiagram
   actor E as Engineer
   participant GH as Pull request and CI
@@ -321,6 +377,13 @@ What to notice:
 | 4 | `ui` | Stripes (`platform-complete` chart), after the backends it calls | 1 |
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart TB
   start(["A merge changes some modules"]) --> step
   step["Take the next step, in order:<br/>required → optional → edge → ui"]
@@ -352,6 +415,13 @@ An upgrade has two parts. The release is cut once (7a). Then each namespace move
 A release starts as a branch of our folio-platform-lsp fork, cut from upstream's tag, and our chart fork is brought up to date in parallel. Then the resolver pins both in a lock in this repo.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart TB
   subgraph platform ["sul-dlss/folio-platform-lsp"]
     direction TB
@@ -399,6 +469,13 @@ What to notice:
 The pull requests are prepared ahead of time, and merged one at a time in a downtime window. Each merge touches only one set, and everything is checked Healthy before the next step. The Eureka components can move in the window, or earlier on their own (7e); if they already have, step 3 has nothing to sync.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart TB
   subgraph before ["Before the window · no impact"]
     direction TB
@@ -456,6 +533,13 @@ What to notice:
 The reset happens inside Argo CD, with no `helm uninstall`. The `kafka-folio-{ns}` Application stays in place throughout.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart TB
   q{"Does Kafka's chart or<br/>version change in this upgrade?"}
   r1["Scale the Kafka StatefulSet to 0<br/>and wait for its pods to stop"]
@@ -474,6 +558,13 @@ While the StatefulSet is scaled down, `kafka-folio-{ns}` shows OutOfSync; the sy
 ### 7d. Promoting through the namespaces
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart LR
   rel["releases/{id}/<br/>cut and merged"]
   dev["folio-dev"]
@@ -490,6 +581,13 @@ Each namespace moves only when its own `{ns}/release.yaml` changes, so a namespa
 Kong, Keycloak and the mgr-* can each be upgraded independently of the modules: ahead of a FOLIO upgrade, or between upgrades, for example for a security patch. A namespace moves on its own, one at a time. Whether the upgrade needs downtime depends on the component.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart TB
   what{"What moves?"}
   s1["Every component to a new release's versions,<br/>ahead of its upgrade:<br/>{ns}/release.yaml: componentsRelease: {id}"]
@@ -527,6 +625,13 @@ Most changes are an edit to one or two files and a pull request. What differs is
 ### 8a. Modules and Stripes: roll out on merge
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart LR
   q{"What are you<br/>changing?"}
 
@@ -574,6 +679,13 @@ flowchart LR
 ### 8b. Everything else: sync by hand
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    wrappingWidth: 400
+---
 flowchart LR
   q{"What are you<br/>changing?"}
 
