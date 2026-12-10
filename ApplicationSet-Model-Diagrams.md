@@ -19,9 +19,10 @@ In paths, `{ns}` is a namespace (`folio-dev`, `folio-test`, `folio-stage`, `foli
 
 | Term | Means |
 |---|---|
-| The resolver | `resolve_release.py`. It reads a release's platform-descriptor, app descriptors and chart index, and writes the lock file. |
+| The resolver | `resolve_release.py -n {ns}`. It reads the release a namespace runs: its platform-descriptor, app descriptors and chart index. It writes only that namespace's lock file and descriptors. |
 | The release branch | A branch of sul-dlss/folio-platform-lsp, one per FOLIO release, cut from upstream's tag. Our changes to the release are commits to its `platform-descriptor.json` (section 7a; to be built). |
 | The generators | The two scripts that turn the lock into the files Argo CD reads: `create_module_values.py` writes each module's `overrides.yaml`, and `create_applications.py` writes `module.yaml`, `component.yaml`, `version.yaml` and `common/sidecar_version.yaml`. |
+| The Regenerate workflow | The GitHub Actions workflow that runs the resolver and generators on a pull request, for the one namespace the pull request changes, and commits the result to its branch |
 | The git generator | Not one of our scripts. It's the part of an ApplicationSet that reads files from git (for example every `module.yaml`) and makes one Application per file. |
 
 ```mermaid
@@ -33,7 +34,7 @@ config:
     wrappingWidth: 400
 ---
 flowchart LR
-  lock["releases/{id}/release.lock.yaml"]:::gen
+  lock["{ns}/release.lock.yaml"]:::gen
   subgraph ours ["Our scripts: the resolver and the generators"]
     direction LR
     res(["resolve_release.py<br/>the resolver"])
@@ -80,10 +81,10 @@ flowchart LR
   end
   subgraph new ["New model"]
     direction TB
-    n1["releases/{id}/release.yaml<br/>names a FOLIO release"]
-    n2["resolve_release.py pins it in<br/>releases/{id}/release.lock.yaml"]
+    n1["releases/{id}.yaml defines a FOLIO release;<br/>{ns}/release.yaml says which one<br/>a namespace runs"]
+    n2["resolve_release.py -n {ns} pins it in<br/>{ns}/release.lock.yaml"]
     n3["The generators, create_module_values.py<br/>and create_applications.py, write<br/>module.yaml, component.yaml and image tags"]
-    n4["Pull request: CI reruns the generators<br/>and comments the rendered diff<br/>(CI to be built)"]
+    n4["Pull request: the Regenerate workflow<br/>runs the resolver and generators for<br/>that one namespace and commits the result"]
     n5["Merge to main"]
     n6["Three ApplicationSets per namespace<br/>generate the Applications"]
     n7["RollingSync rolls modules out<br/>by tier, at most 10 at a time"]
@@ -199,13 +200,13 @@ flowchart LR
     u0 -- "branch, then edit" --> u1
   end
 
-  rel["releases/{id}/release.yaml<br/>platform: the fork branch<br/>overrides: charts, module patches"]
+  rel["releases/{id}.yaml<br/>platform: the fork branch<br/>overrides: charts, module patches"]
   nsr["{ns}/release.yaml<br/>release, componentsRelease,<br/>exclude, excludeModules,<br/>replicas, overrides"]
-  xa["releases/extra-apps/{app}.json<br/>descriptors for apps with<br/>none upstream (app-z3950)"]
+  xa["releases/descriptors/{app}-{version}.json<br/>descriptors for apps with<br/>none upstream (app-z3950)"]
 
   res(["resolve_release.py"])
 
-  lock["releases/{id}/release.lock.yaml<br/>releases/{id}/descriptors/"]:::gen
+  lock["{ns}/release.lock.yaml<br/>only this namespace's modules"]:::gen
   nsd["{ns}/descriptors/{app}.json<br/>minus the excluded modules"]:::gen
 
   g1(["create_module_values.py"])
@@ -237,17 +238,18 @@ flowchart LR
 ```
 
 What to notice:
-- **The release is defined in the folio-platform-lsp fork** (to be built; it starts with R1-2026-csp-1). Each release gets a branch, `{id}-eureka`, cut from upstream's tag. Our changes are commits to its `platform-descriptor.json`: our Kong and Keycloak versions, apps we never deploy removed, apps such as app-mosaic and app-z3950 added, app hotfix versions. The branch's diff from the upstream tag lists every local change. The pilot releases, R1-2025-csp-7 and R1-2025-csp-11, still read upstream directly.
-- **Two release files in this repo.**
-  - `releases/{id}/release.yaml` is shared by every namespace on the release. It points at the fork branch and holds only what a platform-descriptor can't express: chart version holds and module patches.
+- **The release is defined in the folio-platform-lsp fork** (to be built; it starts with R1-2026-csp-1). Each release gets a branch, `{id}-eureka`, cut from upstream's tag. Our changes are commits to its `platform-descriptor.json`: our Kong and Keycloak versions, apps we never deploy removed, apps such as app-mosaic and app-z3950 added, app hotfix versions. The branch's diff from the upstream tag lists every local change. The pilot release, R1-2025-csp-11, still reads upstream directly.
+- **Two release files in this repo, and one lock per namespace.**
+  - `releases/{id}.yaml` is shared by every namespace on the release, but editing it deploys nothing. It points at the fork branch and holds only what a platform-descriptor can't express: chart version holds and module patches.
   - `{ns}/release.yaml` is one namespace's choices: its release, the apps and modules it leaves out, `prod` or `single` replicas, and, during an upgrade or for an out-of-band patch, `componentsRelease` and its own component overrides (section 7).
-- **A commit to the fork branch deploys nothing on its own.** The lock records the fork commit, and only a pull request here that reruns the resolver picks up a new one. A merge to this repo stays the only thing that deploys.
+  - `{ns}/release.lock.yaml` is written by `resolve_release.py -n {ns}`, which changes only that namespace's files. So a change to the shared release reaches each namespace in its own pull request, folio-dev first. `resolve_release.py --status` lists the namespaces that are behind their release file, and `--pins-from {ns}` gives a namespace exactly what another one runs.
+- **A commit to the fork branch deploys nothing on its own.** Each namespace's lock records the fork commit, and only a pull request here that reruns the resolver for that namespace picks up a new one. A merge to this repo stays the only thing that deploys.
 - **Component versions: the namespace's own setting wins.** A component override in `{ns}/release.yaml` beats the version the release ships (namespace overrides to be built).
 - **Image tags come only from the lock.** Hand-written values files never carry an image tag, so moving to a new release never edits hand-written YAML. The exception is Stripes, whose image tag is pinned per namespace in `{ns}/modules/platform-complete/stripes.yaml`.
-- **Descriptors come only from git**, never from the FOLIO application registry. The lock records where each descriptor came from and its SHA-256. An app with no descriptor upstream, such as app-z3950, has its descriptor committed in this repo, in `releases/extra-apps/`.
+- **Descriptors come only from git**, never from the FOLIO application registry. The lock records where each descriptor came from and its SHA-256. An app with no descriptor upstream, such as app-z3950, has its descriptor committed in this repo, in `releases/descriptors/`. Descriptors fetched from a tag aren't saved, and a rerun fails if a tag's file has changed.
 - **What gets entitled is always in this repo.** The resolver writes every app's descriptor, minus the excluded modules, to `{ns}/descriptors/`, and `eureka_deployment_flow.py` in the folio-eureka pod registers those files.
 - **Dependencies are hand-written.** `{ns}/dependencies/{d}/dependency.yaml` isn't generated, because a platform-descriptor gives only version ranges for Kafka, OpenSearch and Postgres. The resolver will check the versions we run against those ranges (to be built; the lock already records the ranges).
-- **CI reruns all of this on every pull request** and fails if anything differs, so a generated file edited by hand never gets merged (to be built).
+- **The Regenerate workflow reruns all of this on every pull request**, for the one namespace the pull request changes, and commits the result. A generated file edited by hand is overwritten, and a pull request that changes two namespaces fails.
 
 ## 4. How values files layer for one module
 
@@ -322,7 +324,7 @@ The rules that follow from this (CI will check them; to be built):
 
 ## 5. From merge to rollout
 
-A pull request is the only way to change a deployment. CI renders what would change (to be built); after the merge, the ApplicationSet controller notices within a few minutes and updates the Applications. What happens next depends on which set the Application belongs to.
+A pull request is the only way to change a deployment. The Regenerate workflow generates the files and says what merging deploys; after the merge, the ApplicationSet controller notices within a few minutes and updates the Applications. What happens next depends on which set the Application belongs to.
 
 ```mermaid
 ---
@@ -340,11 +342,12 @@ sequenceDiagram
   participant A as Applications
   participant K as Namespace
 
-  E->>E: Edit hand-written files, rerun the resolver and generators
+  E->>E: Edit hand-written files in one namespace
   E->>GH: Open a pull request
-  Note over GH: The CI checks and CODEOWNERS are to be built
-  GH->>GH: Rerun the generators (must give no diff),<br/>schema checks, helm template, kubeconform
-  GH-->>E: Comment with the rendered diff
+  GH->>GH: Regenerate: resolve_release.py -n {ns}<br/>and both generators, for that namespace only
+  GH->>GH: Commit the generated files to the branch
+  GH-->>E: Run summary: what merging deploys,<br/>and which namespaces are behind their release
+  Note over GH: The other CI checks (schema, helm template,<br/>kubeconform, rendered diff) and CODEOWNERS are to be built
   E->>M: Merge (CODEOWNERS review for folio-prod, releases and secrets)
   loop About every 3 minutes
     AS->>M: Each set's git generator reads its files from main
@@ -361,6 +364,7 @@ sequenceDiagram
 ```
 
 What to notice:
+- **One namespace per pull request.** A merge deploys only to the namespace whose files it changes. The Regenerate workflow fails a pull request that changes two.
 - **Don't mix sets in one pull request.** Argo CD can't order rollouts across ApplicationSets, so the order (dependencies, then components, then applications) comes from merging them separately.
 - **A values-only change rolls out too.** Editing a module's `overrides.yaml` or `resources.yaml` doesn't change its Application, but the Application goes OutOfSync because its values changed. That RollingSync picks this up is still to be confirmed in the folio-dev pilot.
 - **Deploy only through Argo CD.** `helm install` from a laptop is a last resort. If one is needed, delete its Helm release record afterward and resync the app in Argo CD. Never run `helm uninstall` against an Argo-managed app.
@@ -436,30 +440,27 @@ flowchart TB
     h2["Publish the charts.<br/>New modules need a chart<br/>in the fork first."]
     h1 --> h2
   end
-  f3["In this repo: write releases/{id}/release.yaml<br/>platform: the fork branch<br/>overrides: chart holds, module patches"]
-  f3b["In this repo: check releases/extra-apps/<br/>for apps with no descriptor upstream<br/>(app-z3950), and update one if its<br/>version changes in the release"]
-  f4(["resolve_release.py {id}<br/>--refresh-charts --refresh-platform"])
+  f3["In this repo: write releases/{id}.yaml<br/>platform: the fork branch<br/>overrides: chart holds, module patches"]
+  f3b["In this repo: check releases/descriptors/<br/>for apps with no descriptor upstream<br/>(app-z3950), and add one if its<br/>version changes in the release"]
+  f4(["In folio-dev's first upgrade pull request:<br/>resolve_release.py -n folio-dev<br/>--refresh-charts --refresh-platform"])
   f5{"Review the output"}
-  f6["Modules dropped or added per namespace:<br/>a dropped module fails the run<br/>unless --allow-drop"]
+  f6["Modules dropped or added:<br/>a dropped module fails the run unless<br/>the pull request deletes its folder"]
   f7["Dependency versions<br/>against the release's ranges<br/>(check to be built)"]
   f8["The DeployConfig report:<br/>new essential env vars go in<br/>{ns}/modules/{m}/extra_env.yaml<br/>(report to be built)"]
   f9["Tag the fork's gh-pages commit with {id}"]
-  f10["Merge the releases/{id}/ pull request.<br/>Nothing deploys yet: no namespace<br/>points at the release."]
+  f10["Merge the releases/{id}.yaml pull request.<br/>Nothing deploys: no namespace<br/>has been resolved against it."]
   f11["Cut the Stripes env branches<br/>{id}-eureka-{env} from the release branch,<br/>add each env's customizations,<br/>and build their images"]
   b4 --> f3
   h2 --> f3
-  f3 --> f3b --> f4 --> f5
+  f3 --> f3b --> f9 --> f10 --> f11 --> f4 --> f5
   f5 --> f6
   f5 --> f7
   f5 --> f8
-  f6 --> f9
-  f7 --> f9
-  f8 --> f9
-  f9 --> f10 --> f11
 ```
 
 What to notice:
-- **Cutting releases from the fork is to be built.** R1-2026-csp-1 will be the first release cut this way: the release branch, the shorter `release.yaml` and `--refresh-platform`. The pilot releases, R1-2025-csp-7 and R1-2025-csp-11, list their changes in `releases/{id}/release.yaml` instead.
+- **Cutting releases from the fork is to be built.** R1-2026-csp-1 will be the first release cut this way: the release branch, the shorter `release.yaml` and `--refresh-platform`. The pilot release, R1-2025-csp-11, lists its changes in `releases/R1-2025-csp-11.yaml` instead.
+- **The release is resolved one namespace at a time.** folio-dev's first upgrade pull request reads the new commits. test, stage and prod take the same ones with `--pins-from folio-dev`.
 - **The fork branch's diff from upstream's tag is the list of everything we change** in a release, in FOLIO's own format.
 - **Chart holds and module patches stay in this repo.** A platform-descriptor lists apps, not modules or charts, so it has no field for a chart hold or for one module's patch (for example edge-connexion 1.5.1).
 - **The Stripes env branches come from the release branch**, so the UI and the backends come from the same release.
@@ -566,7 +567,7 @@ config:
     wrappingWidth: 400
 ---
 flowchart LR
-  rel["releases/{id}/<br/>cut and merged"]
+  rel["releases/{id}.yaml<br/>cut and merged"]
   dev["folio-dev"]
   test["folio-test"]
   stage["folio-stage"]
@@ -646,12 +647,12 @@ flowchart LR
 
   f1["Edit {ns}/modules/{m}/*.yaml"]
   f2["Edit {ns}/common/*.yaml.<br/>Every module rolls out, 10 at a time."]
-  f3["A newer app release: its version on the<br/>fork's release branch, then rerun the resolver<br/>with --refresh-platform.<br/>One module only: overrides.modules in<br/>releases/{id}/release.yaml, with from:<br/>an app release that ships the version."]
-  f4["overrides.charts in releases/{id}/release.yaml.<br/>Rerun the resolver and generators."]
+  f3["A newer app release: its version on the<br/>fork's release branch, then rerun the resolver<br/>with --refresh-platform.<br/>One module only: overrides.modules in<br/>releases/{id}.yaml, with from:<br/>an app release that ships the version.<br/>Then resolve each namespace in its own PR."]
+  f4["overrides.charts in releases/{id}.yaml.<br/>Then resolve each namespace<br/>in its own pull request."]
   f5["Add the app to the release branch's<br/>platform-descriptor.json (--refresh-platform),<br/>or take it out of {ns}/release.yaml<br/>exclude or excludeModules.<br/>Rerun the resolver and generators."]
   f8["folio-module-sidecar on the release branch,<br/>then rerun the resolver (--refresh-platform)<br/>and the generators.<br/>Every module rolls out, 10 at a time."]
   f6["Push the env branch in folio-platform-lsp.<br/>Bump the {branch}-{sha} image tag in<br/>{ns}/modules/platform-complete/stripes.yaml."]
-  f7["Add it to excludeModules, rerun the resolver<br/>with --allow-drop, and delete its module.yaml"]
+  f7["Add it to excludeModules and delete its<br/>{ns}/modules/{m}/ folder in the same<br/>pull request"]
 
   rs(["Merge → RollingSync<br/>syncs it in its tier"])
   del["After the merge, delete its Application by hand.<br/>The set never deletes one, and the<br/>workload keeps running until it's removed."]
@@ -674,7 +675,7 @@ flowchart LR
   f7 -.-> del
 ```
 
-> **Open question: a hotfix on a shared release.** The release branch in the fork and `releases/{id}/release.yaml` are both shared by every namespace on the release. Once the resolver and generators are rerun, an app hotfix, a module patch or a chart hold reaches all of those namespaces in the same merge. How to try a module hotfix in one namespace before the others isn't described yet.
+> **A hotfix on a shared release goes to one namespace at a time.** The release branch in the fork and `releases/{id}.yaml` are shared by every namespace on the release. But each namespace's files change only when that namespace is resolved again (`resolve_release.py -n {ns}`), in its own pull request. So a module hotfix or a chart hold goes to folio-dev first, and to the other namespaces in later pull requests. `resolve_release.py --status` lists the ones still behind.
 
 ### 8b. Everything else: sync by hand
 
@@ -726,17 +727,17 @@ flowchart LR
 
 ### Quick reference
 
-The rows that name the release branch apply from R1-2026-csp-1 on (to be built). On the pilot releases, those changes go in `releases/{id}/release.yaml` instead.
+The rows that name the release branch apply from R1-2026-csp-1 on (to be built). On the pilot release, those changes go in `releases/R1-2025-csp-11.yaml` instead. "Rerun the resolver and generators" means for one namespace, `-n {ns}`. The Regenerate workflow does it on the pull request.
 
 | Change | Edit | Rerun resolver and generators? | Rolls out by |
 |---|---|---|---|
 | One module's settings | `{ns}/modules/{m}/*.yaml` | No | RollingSync, in its tier |
 | A setting for every module | `{ns}/common/*.yaml` | No | RollingSync, every tier |
-| A module version (hotfix) | A newer app version on the release branch, or `overrides.modules` (with `from`) in `releases/{id}/release.yaml` | Yes (`--refresh-platform` for the release branch) | RollingSync, in every namespace on that release |
-| A chart version | `overrides.charts` in `releases/{id}/release.yaml` | Yes | RollingSync, in every namespace on that release |
+| A module version (hotfix) | A newer app version on the release branch, or `overrides.modules` (with `from`) in `releases/{id}.yaml` | Yes, per namespace (`--refresh-platform` for the release branch) | RollingSync, in that namespace; the others in their own pull requests |
+| A chart version | `overrides.charts` in `releases/{id}.yaml` | Yes, per namespace | RollingSync, in that namespace; the others in their own pull requests |
 | The sidecar version | `folio-module-sidecar` on the release branch | Yes, with `--refresh-platform` | RollingSync, every module |
 | Add a module or app | The release branch's `platform-descriptor.json`, or `exclude` / `excludeModules` in `{ns}/release.yaml` | Yes | RollingSync creates and syncs a new Application |
-| Remove a module | `excludeModules` in `{ns}/release.yaml`, and delete its `module.yaml` | Yes, with `--allow-drop` | Delete its Application by hand |
+| Remove a module | `excludeModules` in `{ns}/release.yaml`, and delete its `{ns}/modules/{m}/` folder | Yes | Delete its Application by hand |
 | Stripes UI | The env branch in folio-platform-lsp, then the tag in `{ns}/modules/platform-complete/stripes.yaml` | No | RollingSync, `ui` step |
 | A Kong, Keycloak or mgr-* version, one namespace | `overrides.eurekaComponents` in `{ns}/release.yaml` (to be built) | Yes | Sync by hand, one at a time. Kong and Keycloak need downtime. |
 | A Kong, Keycloak or mgr-* version, the whole release | The release branch's `platform-descriptor.json` | Yes, with `--refresh-platform` | Sync by hand, one at a time, in each namespace. Kong and Keycloak need downtime. |
