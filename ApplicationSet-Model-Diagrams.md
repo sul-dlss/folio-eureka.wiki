@@ -115,7 +115,7 @@ flowchart TB
     ds["folio-dependencies"]
   end
 
-  subgraph plain ["Plain Applications · {ns}/argocd/infrastructure/ · synced by hand"]
+  subgraph plain ["Plain Applications · {ns}/argocd/infrastructure/ · synced by hand · Prune=false"]
     direction LR
     p1["vault · mail · setae-api"]
     p2["folio-secrets · folio-cronjobs"]
