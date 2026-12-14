@@ -45,6 +45,11 @@ kubectl --context $ctx -n $ns get applicationset folio-applications \
 
 **The other Applications need no pause.** Components (kong, keycloak, mgr-*), dependencies (kafka, opensearch) and the plain Applications (vault, mail, folio-secrets, and so on) are synced only by hand. Don't sync them until git matches what's running (step 4).
 
+### Using Lens
+- Go to Custom Resources → `argoproj.io` → ApplicationSet, click folio-applications, then click the pencil (Edit) icon to open the YAML editor. 
+- Set `maxUpdate: 0` under each of the four entries in `spec.strategy.rollingSync.steps`, add `applicationsSync: create-only` under `spec.syncPolicy`, and click Save. 
+- Reopen the ApplicationSet and look at the YAML (or the details panel) to confirm the four `maxUpdate: 0` values and `create-only`.
+
 ## 2. Apply the hotfix
 
 Change only what the hotfix needs, with targeted `kubectl` commands. Don't `kubectl apply` a full `helm template` render: it would drop the tracking annotation Argo CD put on each resource *(verify which tracking method our Argo CD uses)*. Never run `helm install`, `helm upgrade` or `helm uninstall`.
@@ -64,6 +69,11 @@ kubectl --context $ctx -n $ns set resources deployment/$m -c $m --requests=memor
 ```
 - Each change starts a rolling update. It needs room for one more pod under the namespace's memory quota.
 - Watch it: `kubectl --context $ctx -n $ns rollout status deployment/$m`.
+
+### Using Lens
+- Go to Workloads → Deployments, click the module (e.g. `mod-orders`) and open Edit. 
+- Change `image` (plus `MODULE_VERSION` under `env` if it's set), other env vars, or `resources.requests/limits` on the module's container, then Save. 
+- The rolling update shows up in the Deployment's details panel and in Workloads → Pods.
 
 ## 3. Write it down
 
